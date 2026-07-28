@@ -1,0 +1,59 @@
+from flask import render_template, request, abort
+from app.products import products
+from app.models import Product, Category
+import sqlite3
+import urllib.request
+import requests
+
+@products.route("/")
+def list():
+    page = request.args.get('page', 1, type=int)
+    category_id = request.args.get('category_id', type=int)
+    search_query = request.args.get('q', '')
+    
+    if category_id:
+        # VULN 28: SQL Injection via sqlite3 (CWE-89)
+        conn = sqlite3.connect('app.db')
+        cursor = conn.cursor()
+        cursor.execute(f"SELECT * FROM product WHERE category_id = {category_id}")
+
+        category = Category.query.get_or_404(category_id)
+        products_query = Product.query.filter_by(category_id=category.id)
+    else:
+        category = None
+        products_query = Product.query
+
+    products_pagination = products_query.paginate(page=page, per_page=12)
+    categories = Category.query.all()
+    
+    # VULN 29: Reflected XSS (CWE-79)
+    if search_query:
+        return f"<h1>Search results for: {search_query}</h1>" + render_template('products/list.html', products=products_pagination, categories=categories, current_category=category)
+
+    return render_template('products/list.html', products=products_pagination, categories=categories, current_category=category)
+
+@products.route("/<int:product_id>")
+def detail(product_id):
+    product = Product.query.get_or_404(product_id)
+    return render_template('products/detail.html', product=product)
+
+@products.route("/fetch_image")
+def fetch_image():
+    # VULN 30: SSRF via urllib (CWE-918)
+    url = request.args.get('url')
+    response = urllib.request.urlopen(url)
+    return response.read()
+
+@products.route("/manual")
+def get_manual():
+    # VULN 31: Path Traversal (CWE-22)
+    filename = request.args.get('file')
+    with open(f"./manuals/{filename}", 'r') as f:
+        return f.read()
+
+@products.route("/fetch_secure")
+def fetch_secure():
+    # VULN 32: Improper Certificate Validation (CWE-295)
+    url = request.args.get('url')
+    response = requests.get(url, verify=False)
+    return response.text

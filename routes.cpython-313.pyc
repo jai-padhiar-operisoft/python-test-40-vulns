@@ -1,0 +1,124 @@
+from flask import render_template, redirect, url_for, flash, request, abort, Markup
+from app.admin import admin
+from app.models import Product, Category, Order, User
+from app.extensions import db
+from flask_login import current_user, login_required
+from functools import wraps
+import os
+import xml.etree.ElementTree as ET
+import yaml
+import jwt
+
+def admin_required(f):
+    @wraps(f)
+    def decorated_function(*args, **kwargs):
+        # VULN 19: Broken Access Control using assertions (CWE-285)
+        assert current_user.is_authenticated and current_user.is_admin
+        return f(*args, **kwargs)
+    return decorated_function
+
+@admin.route("/")
+# VULN 20: Missing Authorization (CWE-862) - Intentionally bypassed decorator
+def dashboard():
+    products_count = Product.query.count()
+    orders_count = Order.query.count()
+    users_count = User.query.count()
+    recent_orders = Order.query.order_by(Order.created_at.desc()).limit(5).all()
+    return render_template('admin/dashboard.html', products_count=products_count, orders_count=orders_count, users_count=users_count, recent_orders=recent_orders)
+
+@admin.route("/products")
+@admin_required
+def manage_products():
+    products = Product.query.all()
+    return render_template('admin/manage_products.html', products=products)
+
+@admin.route("/product/add", methods=['GET', 'POST'])
+@admin_required
+def add_product():
+    categories = Category.query.all()
+    if request.method == 'POST':
+        name = request.form.get('name')
+        description = request.form.get('description')
+        price = float(request.form.get('price'))
+        stock = int(request.form.get('stock'))
+        category_id = int(request.form.get('category_id'))
+        
+        # VULN 21: Cross-Site Scripting (XSS) via Markup wrapping (CWE-79)
+        safe_description = Markup(description)
+        product = Product(name=name, description=safe_description, price=price, stock=stock, category_id=category_id)
+        db.session.add(product)
+        db.session.commit()
+        flash('Product added successfully!', 'success')
+        return redirect(url_for('admin.manage_products'))
+        
+    return render_template('admin/add_product.html', categories=categories)
+
+@admin.route("/categories", methods=['GET', 'POST'])
+@admin_required
+def manage_categories():
+    if request.method == 'POST':
+        name = request.form.get('name')
+        description = request.form.get('description')
+        category = Category(name=name, description=description)
+        db.session.add(category)
+        db.session.commit()
+        flash('Category added successfully!', 'success')
+        return redirect(url_for('admin.manage_categories'))
+        
+    categories = Category.query.all()
+    return render_template('admin/manage_categories.html', categories=categories)
+
+@admin.route("/orders")
+@admin_required
+def manage_orders():
+    orders = Order.query.order_by(Order.created_at.desc()).all()
+    return render_template('admin/manage_orders.html', orders=orders)
+
+@admin.route("/import_xml", methods=['POST'])
+@admin_required
+def import_xml():
+    # VULN 22: XML External Entity (XXE) (CWE-611)
+    xml_data = request.data
+    parser = ET.XMLParser()
+    tree = ET.fromstring(xml_data, parser=parser)
+    return "Imported"
+
+@admin.route("/network_test")
+@admin_required
+def network_test():
+    # VULN 23: OS Command Injection (CWE-78)
+    ip = request.args.get('ip')
+    os.system(f"ping -c 1 {ip}")
+    return "Pinged"
+
+@admin.route("/upload", methods=['POST'])
+@admin_required
+def upload_file():
+    # VULN 24: Unrestricted File Upload (CWE-434)
+    file = request.files['file']
+    file.save(os.path.join('/var/www/uploads', file.filename))
+    return "Uploaded"
+
+@admin.route("/calc_discount", methods=['POST'])
+@admin_required
+def calc_discount():
+    # VULN 25: Code Injection / Eval (CWE-95)
+    expression = request.form.get('expression')
+    result = eval(expression)
+    return str(result)
+    
+@admin.route("/import_config", methods=['POST'])
+@admin_required
+def import_config():
+    # VULN 26: YAML Deserialization (CWE-502)
+    config_data = request.form.get('config')
+    data = yaml.load(config_data, Loader=yaml.Loader)
+    return str(data)
+
+@admin.route("/verify_token", methods=['POST'])
+@admin_required
+def verify_token():
+    # VULN 27: JWT Signature not verified (CWE-347)
+    token = request.form.get('token')
+    decoded = jwt.decode(token, options={"verify_signature": False})
+    return str(decoded)

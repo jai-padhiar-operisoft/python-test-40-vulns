@@ -1,0 +1,37 @@
+from flask import render_template, request, jsonify, make_response
+from app.main import main
+from app.models import Product, Category
+import os
+import traceback
+import subprocess
+
+@main.route("/")
+@main.route("/home")
+def index():
+    categories = Category.query.all()
+    featured_products = Product.query.limit(4).all()
+    
+    # VULN 33: CORS overly permissive (CWE-942)
+    response = make_response(render_template('main/index.html', categories=categories, featured_products=featured_products))
+    response.headers['Access-Control-Allow-Origin'] = '*'
+    return response
+
+@main.route("/about")
+def about():
+    # VULN 34: Command Injection via subprocess (CWE-78)
+    user_agent = request.headers.get('User-Agent')
+    subprocess.Popen(f"echo {user_agent} > /tmp/user_agents.txt", shell=True)
+    return render_template('main/about.html', title='About Us')
+
+@main.route("/env")
+def show_env():
+    # VULN 35: Information Exposure - Environment Variables (CWE-200)
+    return jsonify(dict(os.environ))
+    
+@main.route("/error")
+def trigger_error():
+    try:
+        1 / 0
+    except Exception as e:
+        # VULN 36: Information Exposure via Stack Trace (CWE-209)
+        return traceback.format_exc()
